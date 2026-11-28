@@ -310,6 +310,14 @@ tbody tr:hover { background: var(--bg-card-hover); }
 .coll-card-chips .badge { font-size: 0.6rem; }
 .coll-card-meta { font-size: 0.68rem; color: var(--text-muted); margin-top: 4px; line-height: 1.35; overflow-wrap: anywhere; }
 .coll-card-meta b { color: var(--text-secondary); font-weight: 500; }
+.coll-card-lists { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.lchip { font-size: 0.58rem; line-height: 1.6; padding: 0 6px; border: 1px solid var(--border); border-radius: 10px;
+         color: var(--text-secondary); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.edit-lists { display: flex; flex-wrap: wrap; gap: 6px; }
+.lchip-toggle { font-size: 0.75rem; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--border);
+                background: var(--bg-card); color: var(--text-secondary); cursor: pointer; }
+.lchip-toggle.on { border-color: var(--accent); color: var(--accent); background: var(--accent-glow); }
+.lchip-toggle.add { border-style: dashed; }
 .coll-card-notes { font-size: 0.68rem; color: var(--text-muted); font-style: italic; margin-top: 3px; line-height: 1.35; overflow-wrap: anywhere;
                    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -964,6 +972,8 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                         <select id="cfFilterSubcollection" class="sb-dropdown"><option value="">All Subcollections</option></select>
                         <div class="section-dim-label">Country</div>
                         <select id="cfFilterCountry" class="sb-dropdown"><option value="">All Countries</option></select>
+                        <div class="section-dim-label">Lista</div>
+                        <select id="cfFilterList" class="sb-dropdown"><option value="">All Lists</option></select>
                         <div class="section-dim-label">Format</div>
                         <div class="sb-chips" id="cf-sb-format"></div>
                     </div>
@@ -1311,6 +1321,7 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                     <button class="manage-nav-btn active" data-sub="wishlist">Wishlist</button>
                     <button class="manage-nav-btn" data-sub="artists">Artists</button>
                     <button class="manage-nav-btn" data-sub="linking">Linking</button>
+                    <button class="manage-nav-btn" data-sub="lists">Listas</button>
                     <button class="manage-nav-btn" data-sub="admin">Admin</button>
                     <button class="manage-nav-btn" data-sub="editor">Editor</button>
                 </div>
@@ -1502,6 +1513,23 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                 </div>
 
                 <!-- ADMIN sub-section -->
+                <div class="manage-sub" data-sub="lists">
+                    <div class="card">
+                        <h3>Listas</h3>
+                        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px">Um disco pode estar em várias listas. Marque as listas no editor de cada disco. Deletar uma lista não apaga nenhum disco. Clique no nome para ver os discos da lista.</div>
+                        <div style="display:flex;gap:8px;margin-bottom:12px">
+                            <input type="text" class="inp" id="listNewName" placeholder="Nova lista (ex: Favoritos)" style="flex:1" onkeydown="if(event.key==='Enter')listAdd()">
+                            <button class="btn-primary" onclick="listAdd()">Criar</button>
+                        </div>
+                        <div class="tbl-scroll">
+                            <table style="width:100%;font-size:0.8rem">
+                                <thead><tr><th>Nome</th><th style="text-align:right">Discos</th><th></th></tr></thead>
+                                <tbody id="listsAdminBody"><tr><td colspan="3" style="color:var(--text-muted)">Carregando…</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="manage-sub" data-sub="admin">
                     <div class="card">
                         <h3>Data Management</h3>
@@ -2545,6 +2573,7 @@ async function loadNotes() {
             dashPopulateSidebar();
 
             // Populate CF table filters
+            await loadLists();   // list names for the Lista filter and the cards
             const stats = data.stats;
             populateCFFilters(stats, data.items);
             cfPopulateSidebar();
@@ -2609,6 +2638,8 @@ const _CF_FILTERS = [
     { id: 'cfFilterFolder',        val: i => i.folder_name || 'Unknown' },
     { id: 'cfFilterSubcollection', val: i => (i.subcollection || '').trim(), order: 'alpha', ci: true },
     { id: 'cfFilterCountry',       val: i => i.country || '' },
+    // Lists: several values per item (vals); option value = list_id, shown by name
+    { id: 'cfFilterList',          vals: i => (i.lists || []).map(String), order: 'label', label: v => _listName(v), noneLabel: 'Sem lista' },
     { id: 'cfFilterGenre',         val: i => i.genre || '',    order: 'alpha' },
     { id: 'cfFilterSubgenre',      val: i => i.subgenre || '', order: 'alpha' },
     { id: 'cfFilterFormat',        val: i => i.folder_format || 'Unknown' },
@@ -2627,9 +2658,12 @@ const _CF_FILTERS = [
 function _cfSelVal(id) { return document.getElementById(id)?.value || ''; }
 // Option for items with no value in that field (val(i) === ''), listed last when present
 const CF_NONE = '__none__';
-function _cfValLabel(v) { return v === CF_NONE ? 'Não preenchido' : v; }
+// What an option value looks like to the user (list names, "5 ★", "Não preenchido"/"Sem lista")
+function _cfDisplay(f, v) { return v === CF_NONE ? (f.noneLabel || 'Não preenchido') : f.label ? f.label(v) : v; }
+function _cfDisplayById(id, v) { const f = _CF_FILTERS.find(x => x.id === id); return f ? _cfDisplay(f, v) : v; }
 function _cfMatch(f, i, sel, div) {
     if (f.id === 'cfFilterMyRating' && sel === 'Divergentes') return !!div && div.has(i.master_id);
+    if (f.vals) { const vs = f.vals(i); return sel === CF_NONE ? vs.length === 0 : vs.includes(sel); }
     const v = f.val(i);
     if (sel === CF_NONE) return v === '';
     return f.ci ? v.toLowerCase() === sel.trim().toLowerCase() : v === sel;
@@ -2658,10 +2692,14 @@ function cfRefreshFilterOptions() {
             const base = _cfApplyFilters(items, f.id, divAll);
             const counts = new Map();
             let nNone = 0;
-            base.forEach(i => { const v = f.val(i); if (v) counts.set(v, (counts.get(v) || 0) + 1); else nNone++; });
+            base.forEach(i => {
+                const vs = f.vals ? f.vals(i) : [f.val(i)].filter(Boolean);
+                if (vs.length) vs.forEach(v => counts.set(v, (counts.get(v) || 0) + 1)); else nNone++;
+            });
             const entries = [...counts];
             if (Array.isArray(f.order)) entries.sort((a, b) => f.order.indexOf(a[0]) - f.order.indexOf(b[0]));
             else if (f.order === 'alpha') entries.sort((a, b) => a[0].localeCompare(b[0]));
+            else if (f.order === 'label') entries.sort((a, b) => f.label(a[0]).localeCompare(f.label(b[0])));
             else entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
             if (nNone) entries.push([CF_NONE, nNone]);
             if (f.id === 'cfFilterMyRating') {
@@ -2670,10 +2708,10 @@ function cfRefreshFilterOptions() {
             }
             const prev = el.value;
             el.innerHTML = el.options[0].outerHTML + entries.map(([v, n]) =>
-                `<option value="${_attr(v)}">${esc(v === CF_NONE ? _cfValLabel(v) : f.label ? f.label(v) : v)} (${n})</option>`).join('');
+                `<option value="${_attr(v)}">${esc(_cfDisplay(f, v))} (${n})</option>`).join('');
             if (prev) {
                 if ([...el.options].some(o => o.value === prev)) el.value = prev;
-                else { el.value = ''; cleared = true; removed.push(`${_CF_FILTER_LABELS[f.id] || f.id} = ${_cfValLabel(prev)}`); }
+                else { el.value = ''; cleared = true; removed.push(`${_CF_FILTER_LABELS[f.id] || f.id} = ${_cfDisplay(f, prev)}`); }
             }
         });
         if (!cleared) break;
@@ -2777,7 +2815,7 @@ async function exportCollectionPdf(btn) {
 
         // Header: title, date + count, active filters (same as the chips above the table)
         const filters = Object.entries(_CF_FILTER_LABELS)
-            .map(([id, lbl]) => { const v = document.getElementById(id)?.value; return v ? `${lbl}: ${_cfValLabel(v)}` : null; })
+            .map(([id, lbl]) => { const v = document.getElementById(id)?.value; return v ? `${lbl}: ${_cfDisplayById(id, v)}` : null; })
             .filter(Boolean);
         const search = (document.getElementById('cfSearch')?.value || '').trim();
         if (search) filters.push(`Busca: "${search}"`);
@@ -2881,6 +2919,7 @@ function renderCollectionCards(items) {
                     ${_sgBadge(i, true)}
                 </div>
                 ${details?`<div class="coll-card-meta">${details}</div>`:''}
+                ${(i.lists||[]).length?`<div class="coll-card-lists">${i.lists.map(id => `<span class="lchip">${esc(_listName(id))}</span>`).join('')}</div>`:''}
                 ${i.notes?`<div class="coll-card-notes" title="${_attr(i.notes)}">${esc(i.notes)}</div>`:''}
             </div>
         </div>`;
@@ -2955,7 +2994,7 @@ function cfPopulateSidebar() {
 }
 
 // Collection filter selects → label (active-filter chips and the PDF header)
-const _CF_FILTER_LABELS = { cfFilterFolder:'Folder', cfFilterSubcollection:'Subcollection', cfFilterCountry:'Country', cfFilterGenre:'Genre', cfFilterSubgenre:'Subgenre',
+const _CF_FILTER_LABELS = { cfFilterFolder:'Folder', cfFilterSubcollection:'Subcollection', cfFilterCountry:'Country', cfFilterList:'Lista', cfFilterGenre:'Genre', cfFilterSubgenre:'Subgenre',
                             cfFilterFormat:'Format', cfFilterFolderType:'Curatorial',
                             cfFilterCuration:'WorkType', cfFilterPressing:'Release', cfFilterEdition:'Archive', cfFilterCondition:'Media', cfFilterSleeve:'Sleeve', cfFilterObi:'OBI',
                             cfFilterScore:'Score', cfFilterMyRating:'My ★' };
@@ -2972,10 +3011,10 @@ function cfUpdateSidebarActive() {
         const sel = document.getElementById(id);
         if (!sel || !sel.value) return '';
         return `<button class="cf-active-chip" data-select="${id}" data-val="${esc(sel.value)}"
-            onclick="cfClearDropdownOrChip(this.dataset.select)">${esc(label)}: ${esc(_cfValLabel(sel.value))} ✕</button>`;
+            onclick="cfClearDropdownOrChip(this.dataset.select)">${esc(label)}: ${esc(_cfDisplayById(id, sel.value))} ✕</button>`;
     }).join('');
     // Highlight active dropdowns
-    ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterGenre','cfFilterSubgenre'].forEach(id => {
+    ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterList','cfFilterGenre','cfFilterSubgenre'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.toggle('active', !!el.value);
     });
@@ -3001,7 +3040,7 @@ function cfClearDropdownOrChip(selectId) {
 
 // Clear all Collection filters
 function cfClearAllFilters() {
-    ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterGenre','cfFilterSubgenre','cfFilterCuration','cfFilterPressing','cfFilterEdition','cfFilterCondition','cfFilterSleeve','cfFilterObi','cfFilterFormat','cfFilterFolderType','cfFilterScore','cfFilterMyRating'].forEach(id => {
+    ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterList','cfFilterGenre','cfFilterSubgenre','cfFilterCuration','cfFilterPressing','cfFilterEdition','cfFilterCondition','cfFilterSleeve','cfFilterObi','cfFilterFormat','cfFilterFolderType','cfFilterScore','cfFilterMyRating'].forEach(id => {
         const el = document.getElementById(id); if (el) el.value = '';
     });
     const vis = document.getElementById('cfSearchVisible');
@@ -3021,7 +3060,7 @@ function cfSyncSearch(value) {
 }
 
 // CF listeners
-['cfFilterCuration','cfFilterPressing','cfFilterEdition','cfFilterCondition','cfFilterSleeve','cfFilterObi','cfFilterFolder','cfFilterFormat','cfFilterGenre','cfFilterSubgenre','cfFilterSubcollection','cfFilterCountry','cfFilterFolderType','cfFilterScore','cfFilterMyRating'].forEach(id=>document.getElementById(id).addEventListener('change',()=>renderCFTable()));
+['cfFilterCuration','cfFilterPressing','cfFilterEdition','cfFilterCondition','cfFilterSleeve','cfFilterObi','cfFilterFolder','cfFilterFormat','cfFilterGenre','cfFilterSubgenre','cfFilterSubcollection','cfFilterCountry','cfFilterList','cfFilterFolderType','cfFilterScore','cfFilterMyRating'].forEach(id=>document.getElementById(id).addEventListener('change',()=>renderCFTable()));
 document.getElementById('cfSearch').addEventListener('input',()=>{clearTimeout(state.searchDebounce);state.searchDebounce=setTimeout(()=>renderCFTable(),300);});
 document.getElementById('cfHeaders').addEventListener('click',e=>{const th=e.target.closest('th[data-sort]');if(!th)return;const c=th.dataset.sort;if(state.cfSort.col===c)state.cfSort.dir=state.cfSort.dir==='asc'?'desc':'asc';else{state.cfSort.col=c;state.cfSort.dir='asc';}document.querySelectorAll('#cfHeaders th[data-sort]').forEach(h=>{const a=h.dataset.sort===state.cfSort.col?(state.cfSort.dir==='asc'?' ▲':' ▼'):' ⇅';h.textContent=h.textContent.replace(/ [⇅▲▼]$/,'')+a;});renderCFTable();});
 
@@ -3084,6 +3123,7 @@ function switchManageSub(sub) {
     if (sub === 'wishlist' && wlState.items.length === 0) loadWishlist();
     if (sub === 'editor' && editorState.folders.length === 0) loadEditorFolders();
     if (sub === 'admin') { loadSubcollections().then(renderSubcollectionAdmin); loadEmptyFolders(); }
+    if (sub === 'lists') loadLists().then(renderListsAdmin);
     const fab = document.getElementById('wlFab');
     if (fab) fab.style.display = (sub === 'wishlist' && window.innerWidth <= 768) ? 'flex' : 'none';
     if (window.innerWidth <= 768) {
@@ -3222,7 +3262,8 @@ async function skipLink(){try{await api(`/api/linking/link?pa_album_id=${linking
 function closeLinkDialog(){document.getElementById('linkDialog').style.display='none';linkingState.currentPaId=null;}
 
 let _detailData = null;
-let _detailFolders = [];   // [{folder_id, name, item_count}] for the editor's Folder select
+let _detailFolders = [];
+let _detailLists = new Set();   // list_ids ticked in the editor   // [{folder_id, name, item_count}] for the editor's Folder select
 let _detailRating = 0;
 
 function openAlbumDetail(releaseId) {
@@ -3234,7 +3275,8 @@ function openAlbumDetail(releaseId) {
     Promise.all([api(`/api/collection/detail/${releaseId}`),
                  Object.keys(GENRE_SUBGENRE).length ? null : loadGenreHierarchy(),
                  _subcollections.length ? null : loadSubcollections(),
-                 _detailFolders.length ? null : api('/api/collection/folders').then(f => { _detailFolders = f || []; })])
+                 _detailFolders.length ? null : api('/api/collection/folders').then(f => { _detailFolders = f || []; }),
+                 _lists.length ? null : loadLists()])
         .then(([d]) => {
             _detailData = d;
             _detailRating = d.my_rating || 0;
@@ -3310,6 +3352,7 @@ function openAlbumDetail(releaseId) {
                             </div>
                         </div>
                     </div>
+                    ${(d.lists||[]).length ? `<div class="coll-card-lists" style="margin:0">${d.lists.map(l => `<span class="lchip" style="font-size:0.68rem">${esc(l.name)}</span>`).join('')}</div>` : ''}
                     ${d.notes ? `<div style="font-size:0.78rem;color:var(--text-secondary);background:var(--bg-hover);border-radius:6px;padding:10px 12px;border-left:3px solid var(--border)">${esc(d.notes)}</div>` : ''}
                     ${tlRows ? `<div>
                         <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Tracklist</div>
@@ -3376,6 +3419,10 @@ function openAlbumDetail(releaseId) {
                         </select>
                     </div>
                     <div class="edit-field">
+                        <label>Listas</label>
+                        <div id="editLists" class="edit-lists"></div>
+                    </div>
+                    <div class="edit-field">
                         <label>Score Override</label>
                         <select id="editScoreOverride">
                             <option value="">Auto (calculado)</option>
@@ -3417,6 +3464,9 @@ function openAlbumDetail(releaseId) {
                         ratingEl.querySelectorAll('.star').forEach(s => s.classList.toggle('active', parseInt(s.dataset.n) <= _detailRating));
                     });
                 });
+                // Lists: toggle chips, saved with the rest on Save
+                _detailLists = new Set((d.lists || []).map(l => l.list_id));
+                _renderEditLists();
                 // "+ Nova subcollection…" registers a new list entry and selects it
                 const subSel = content.querySelector('#editSubCollection');
                 if (subSel) {
@@ -3460,6 +3510,9 @@ async function saveAlbumEdit() {
     const newFolder = parseInt(document.getElementById('editFolder')?.value || '0');
     // Only when the current folder is known: otherwise the select defaults to the first option
     if (newFolder && _detailData.folder_id && newFolder !== _detailData.folder_id) body.folder_id = newFolder;   // moved last by the API
+    // Lists: send the full set only when it changed (the API replaces the release's memberships)
+    const newLists = [..._detailLists].sort((a, b) => a - b);
+    if (newLists.join(',') !== (_detailData.lists || []).map(l => l.list_id).sort((a, b) => a - b).join(',')) body.lists = newLists;
     try {
         // Album subgenre override is local (not a Discogs field) — only call when changed
         const newSg = document.getElementById('editAlbumSubgenre')?.value || '';
@@ -3792,6 +3845,98 @@ async function _scRefresh(msg, reloadItems) {
     renderSubcollectionAdmin();
     if (msg) showToast(msg);
     if (reloadItems && typeof loadNotes === 'function') loadNotes().catch(() => {});
+}
+
+// ── Lists (many-to-many with releases; additive to Subcollection) ─────────────
+let _lists = [];   // [{list_id, name, item_count}]
+async function loadLists() {
+    try { _lists = await _scApi('/api/lists'); } catch (e) { console.error('Lists:', e); _lists = []; }
+    return _lists;
+}
+function _listName(id) { const l = _lists.find(x => String(x.list_id) === String(id)); return l ? l.name : `#${id}`; }
+// Re-render whatever shows list names/counts after a list changes
+function _listsChanged() {
+    renderListsAdmin();
+    if (state.customFields?.items?.length) renderCFTable();
+}
+
+function renderListsAdmin() {
+    const body = document.getElementById('listsAdminBody');
+    if (!body) return;
+    if (!_lists.length) { body.innerHTML = '<tr><td colspan="3" style="color:var(--text-muted)">Nenhuma lista ainda.</td></tr>'; return; }
+    const btn = 'class="btn btn-ghost" style="padding:2px 8px;font-size:0.7rem;border:1px solid var(--border)"';
+    body.innerHTML = _lists.map(l => {
+        const js = _attr(JSON.stringify(l.name));
+        return `<tr>
+            <td><a href="#" style="color:var(--text-primary);font-weight:500" onclick="event.preventDefault();openCollectionWithList(${l.list_id})">${esc(l.name)}</a></td>
+            <td style="text-align:right;font-family:var(--font-mono)">${l.item_count}</td>
+            <td style="white-space:nowrap;text-align:right">
+                <button ${btn} onclick="listRename(${l.list_id}, ${js})">Renomear</button>
+                <button class="btn btn-ghost" style="padding:2px 8px;font-size:0.7rem;border:1px solid var(--border);color:var(--red,#f87171)" onclick="listDelete(${l.list_id}, ${js}, ${l.item_count})">Deletar</button>
+            </td></tr>`;
+    }).join('');
+}
+async function listAdd() {
+    const inp = document.getElementById('listNewName');
+    const name = (inp?.value || '').trim();
+    if (!name) return;
+    try {
+        await _scApi(`/api/lists/add?name=${encodeURIComponent(name)}`);
+        inp.value = '';
+        await loadLists(); _listsChanged();
+        showToast(`Lista "${name}" criada`);
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
+}
+async function listRename(id, old) {
+    const name = (prompt(`Renomear a lista "${old}" para:`, old) || '').trim();
+    if (!name || name === old) return;
+    try {
+        await _scApi(`/api/lists/rename?list_id=${id}&name=${encodeURIComponent(name)}`);
+        await loadLists(); _listsChanged();
+        showToast(`"${old}" → "${name}"`);
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
+}
+async function listDelete(id, name, n) {
+    if (!confirm(`Deletar a lista "${name}"?\n${n} disco(s) saem da lista. Nenhum disco é apagado.`)) return;
+    try {
+        await _scApi(`/api/lists/delete?list_id=${id}`);
+        await loadLists(); renderListsAdmin();
+        showToast(`Lista "${name}" deletada`);
+        if (typeof loadNotes === 'function') loadNotes().catch(() => {});   // items' memberships changed
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
+}
+// Open the Collection filtered by one list
+function openCollectionWithList(id) {
+    switchTab('collection');
+    const el = document.getElementById('cfFilterList');
+    if (![...el.options].some(o => o.value === String(id))) el.add(new Option(_listName(id), String(id)));
+    el.value = String(id);
+    renderCFTable();
+}
+
+// Editor: one toggle chip per list, plus "+ Nova lista"
+function _renderEditLists() {
+    const box = document.getElementById('editLists');
+    if (!box) return;
+    box.innerHTML = _lists.map(l => {
+        const on = _detailLists.has(l.list_id);
+        return `<button type="button" class="lchip-toggle${on ? ' on' : ''}" onclick="_toggleEditList(${l.list_id})">${on ? '✓ ' : ''}${esc(l.name)}</button>`;
+    }).join('') + `<button type="button" class="lchip-toggle add" onclick="_newListFromEditor()">+ Nova lista</button>`;
+}
+function _toggleEditList(id) {
+    if (_detailLists.has(id)) _detailLists.delete(id); else _detailLists.add(id);
+    _renderEditLists();
+}
+async function _newListFromEditor() {
+    const name = (prompt('Nome da nova lista:') || '').trim();
+    if (!name) return;
+    try {
+        const r = await _scApi(`/api/lists/add?name=${encodeURIComponent(name)}`);
+        await loadLists();
+        _detailLists.add(r.list_id);
+        _renderEditLists();
+        renderListsAdmin();
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
 }
 
 // ── Empty Discogs folders (Admin) ──────────────────────────────────────────
@@ -4915,6 +5060,7 @@ const _CF_DRILL_CONFIG = [
     { label: 'Folder',       selectId: 'cfFilterFolder' },
     { label: 'Subcollection',selectId: 'cfFilterSubcollection' },
     { label: 'Country',      selectId: 'cfFilterCountry' },
+    { label: 'Lista',        selectId: 'cfFilterList' },
     { label: 'Format',       selectId: 'cfFilterFormat' },
     { label: 'Folder Type',  selectId: 'cfFilterFolderType' },
     { label: 'Genre',        selectId: 'cfFilterGenre' },
@@ -5147,7 +5293,7 @@ function _setDrillValue(selectId, value) {
 }
 
 function updateCollFilterCount() {
-    const ids = ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterGenre','cfFilterSubgenre',
+    const ids = ['cfFilterFolder','cfFilterSubcollection','cfFilterCountry','cfFilterList','cfFilterGenre','cfFilterSubgenre',
                  'cfFilterCuration','cfFilterPressing','cfFilterEdition','cfFilterCondition','cfFilterSleeve','cfFilterObi',
                  'cfFilterFormat','cfFilterFolderType','cfFilterScore','cfFilterMyRating'];
     let count = ids.filter(id => { const el = document.getElementById(id); return el && el.value !== ''; }).length;
@@ -5406,6 +5552,10 @@ document.addEventListener('DOMContentLoaded', () => {
             <button class="config-item" onclick="openManageSub('linking')">
                 <span class="config-icon">🔗</span>
                 <span>Linking</span>
+            </button>
+            <button class="config-item" onclick="openManageSub('lists')">
+                <span class="config-icon">📋</span>
+                <span>Listas</span>
             </button>
             <button class="config-item" onclick="openManageSub('admin')">
                 <span class="config-icon">🗂</span>
