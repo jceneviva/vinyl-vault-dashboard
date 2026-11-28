@@ -1052,6 +1052,7 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                                     <th data-sort="original_year" style="cursor:pointer">Orig ⇅</th>
                                     <th data-sort="basic_year" style="cursor:pointer">Rel ⇅</th>
                                     <th data-sort="country" style="cursor:pointer">Country ⇅</th>
+                                    <th data-sort="catno" style="cursor:pointer">Cat# ⇅</th>
                                     <th data-sort="subgenre" style="cursor:pointer">Subgenre ⇅</th>
                                     <th data-sort="format_primary" style="cursor:pointer">Fmt ⇅</th>
                                     <th data-sort="media_condition" style="cursor:pointer">Media ⇅</th>
@@ -2589,6 +2590,12 @@ function _cfTypeCls(t){const i=_cfTypeOptions.indexOf(t);return i<0?'b-format':(
 // Native Discogs collection rating (1-5); null/0 = not rated, shown as such rather than as a low score
 function _myStars(r){if(!r)return'<span style="color:var(--text-muted);font-size:0.68rem;white-space:nowrap">sem avaliação</span>';return`<span title="${r}/5" style="color:var(--gold);font-size:0.72rem;letter-spacing:1px;white-space:nowrap">${'★'.repeat(r)}<span style="color:var(--text-muted)">${'☆'.repeat(5-r)}</span></span>`;}
 function _cfPsb(s,manual){if(!s)return'<span style="color:var(--text-muted)">—</span>';const m=_cfScoreMap[s]||{bg:'#333',fg:'#fff'};const out=manual?';outline:2px solid #f4a300':'';return`<span style="display:inline-flex;align-items:center;background:${m.bg};color:${m.fg};border-radius:4px;padding:1px 7px;font-size:0.62rem;font-family:var(--font-mono);font-weight:700${out}">${s}</span>`;}
+// Effective catalog number; a manual override (beats the Discogs value) gets a ✎ marker
+function _catnoHtml(i) {
+    if (!i.catno) return '';
+    return i.catno_source === 'manual'
+        ? `${esc(i.catno)} <span title="Catálogo manual (substitui o do Discogs)" style="color:var(--accent)">✎</span>` : esc(i.catno);
+}
 // Effective subgenre badge: album override gets an outline + ◆ marker, inherited (artist) is the plain badge
 function _sgBadge(i,small){if(!i.subgenre)return'';const ov=i.subgenre_source==='album';const fs=small?' style="font-size:0.62rem"':'';
     const tip=ov?`Override do álbum — artista: ${i.artist_subgenre||'não classificado'}`:'Herdado do artista';
@@ -2633,7 +2640,7 @@ function _cfApplyFilters(items, exceptId, div) {
     const search = (document.getElementById('cfSearch')?.value || '').toLowerCase();
     return items.filter(i => active.every(([f, sel]) => _cfMatch(f, i, sel, div)) &&
         (!search || (i.artist_name||'').toLowerCase().includes(search) || (i.basic_title||'').toLowerCase().includes(search)
-                 || (i.notes||'').toLowerCase().includes(search)));
+                 || (i.notes||'').toLowerCase().includes(search) || (i.catno||'').toLowerCase().includes(search)));
 }
 // Rebuild every filter's options from the items compatible with the other filters, keeping
 // valid selections. A selection left with no items (e.g. after a search or an edit) is
@@ -2783,7 +2790,7 @@ async function exportCollectionPdf(btn) {
         const abbr = {'Mint':'M','Near Mint':'NM','Very Good Plus':'VG+','Very Good':'VG','Good Plus':'G+','Good':'G','Fair':'F','Poor':'P'};
         const cond = c => { if (!c) return ''; const k = c.replace(/ \(.*\)/, '').trim(); return abbr[k] || k; };
         const yr = y => (y && y > 0) ? String(y) : '';
-        const head = ['Artist', 'Title', 'Orig', 'Ed.', 'Country', 'Subgenre', 'Folder', 'Subcollection', 'Archive',
+        const head = ['Artist', 'Title', 'Orig', 'Ed.', 'Country', 'Cat#', 'Subgenre', 'Folder', 'Subcollection', 'Archive',
                       'Media', 'Sleeve', 'OBI', 'Type', 'Score', 'My *'];
         // One row per item. Notes are drawn full-width inside the item's own row (space reserved
         // via bottom padding), so an item and its notes never split across pages.
@@ -2792,7 +2799,7 @@ async function exportCollectionPdf(btn) {
         const body = [], noteLines = [];
         f.forEach(i => {
             body.push([
-                i.artist_name, i.basic_title, yr(i.original_year), yr(i.basic_year), i.country, i.subgenre,
+                i.artist_name, i.basic_title, yr(i.original_year), yr(i.basic_year), i.country, i.catno, i.subgenre,
                 i.folder_name, i.subcollection, i.edition, cond(i.media_condition), cond(i.sleeve_condition), i.obi,
                 i.curation_type, i.pressing_score, i.my_rating ? `${i.my_rating}/5` : '',
             ].map(_pdfText));
@@ -2811,8 +2818,8 @@ async function exportCollectionPdf(btn) {
             headStyles: { fillColor: [40, 40, 48] },
             alternateRowStyles: { fillColor: [245, 245, 248] },
             rowPageBreak: 'avoid',
-            columnStyles: { 0: { cellWidth: 32 }, 1: { cellWidth: 46 }, 2: { halign: 'right' }, 3: { halign: 'right' },
-                            6: { cellWidth: 30 }, 7: { cellWidth: 22 }, 13: { halign: 'center' }, 14: { halign: 'center' } },
+            columnStyles: { 0: { cellWidth: 28 }, 1: { cellWidth: 40 }, 2: { halign: 'right' }, 3: { halign: 'right' },
+                            5: { cellWidth: 21 }, 7: { cellWidth: 28 }, 8: { cellWidth: 21 }, 14: { halign: 'center' }, 15: { halign: 'center' } },
             didParseCell: data => {
                 const h = data.section === 'body' ? noteH(data.row.index) : 0;
                 if (h) data.cell.styles.cellPadding = { top: PAD, right: PAD, left: PAD, bottom: PAD + h };
@@ -2856,6 +2863,7 @@ function renderCollectionCards(items) {
         // Details as one wrapping text line: folder (emphasised), subcollection, archive if not Original, country, media
         const details = [
             i.folder_name ? `<b>${esc(i.folder_name)}</b>` : '',
+            _catnoHtml(i),
             esc(i.subcollection || ''),
             i.edition && i.edition !== 'Original' ? esc(i.edition) : '',
             esc(i.country || ''),
@@ -2897,6 +2905,7 @@ function renderCFTable(items) {
             <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.basic_title||'—')}</td>
             <td style="font-family:var(--font-mono)">${oy}</td><td style="font-family:var(--font-mono);${ys}">${ry}</td>
             <td>${esc(i.country||'—')}</td>
+            <td style="font-family:var(--font-mono);font-size:0.72rem;white-space:nowrap">${_catnoHtml(i)||'<span style="color:var(--text-muted)">—</span>'}</td>
             <td>${i.subgenre?_sgBadge(i):'<span style="color:var(--text-muted)">—</span>'}</td>
             <td><span class="badge b-format">${esc(i.folder_format||'—')}</span></td>
             <td>${cb(i.media_condition)}</td><td>${cb(i.sleeve_condition)}</td><td>${esc(i.obi||'—')}</td><td>${tb(i.curation_type)}</td>
@@ -3289,6 +3298,7 @@ function openAlbumDetail(releaseId) {
                                 <span><span style="color:var(--text-muted)">Release:</span> <span style="font-family:var(--font-mono);${ys}">${ry}</span></span>
                                 ${d.country ? `<span><span style="color:var(--text-muted)">Country:</span> ${esc(d.country)}</span>` : ''}
                                 ${d.label ? `<span><span style="color:var(--text-muted)">Label:</span> ${esc(d.label)}</span>` : ''}
+                                ${d.catno ? `<span><span style="color:var(--text-muted)">Cat#:</span> <span style="font-family:var(--font-mono)">${_catnoHtml(d)}</span></span>` : ''}
                             </div>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                                 ${psb(d.pressing_score, d.score_is_manual)}
@@ -3345,6 +3355,13 @@ function openAlbumDetail(releaseId) {
                     <div class="edit-field">
                         <label>Release</label>
                         <select id="editPressing"><option value=""></option>${pressingOpts}</select>
+                    </div>
+                    <div class="edit-field">
+                        <label>Catalog #</label>
+                        <input type="text" id="editCatno" value="${_attr(d.catno_override||'')}" placeholder="${_attr(d.catno_discogs||'(sem número no Discogs)')}">
+                        <div style="font-size:0.7rem;color:var(--text-muted);margin-top:4px">${d.catno_source==='manual'
+                            ? `Manual · Discogs: ${esc(d.catno_discogs||'—')} · apague para voltar ao do Discogs`
+                            : 'Vazio = usa o número do Discogs. Digite para corrigir.'}</div>
                     </div>
                     <div class="edit-field">
                         <label>Notes</label>
@@ -3435,6 +3452,7 @@ async function saveAlbumEdit() {
         pressing: document.getElementById('editPressing')?.value || '',
         edition: document.getElementById('editArchive')?.value || '',
         notes: document.getElementById('editNotes')?.value || '',   // '' = clear (app-managed, not Discogs)
+        catno: document.getElementById('editCatno')?.value || '',   // '' = no override, use the Discogs catno
         subcollection: document.getElementById('editSubCollection')?.value || '',   // '' = clear (app-managed, not Discogs)
         pressing_score_override: document.getElementById('editScoreOverride')?.value || '',
     };
