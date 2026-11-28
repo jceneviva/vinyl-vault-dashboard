@@ -1516,15 +1516,15 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                 <div class="manage-sub" data-sub="lists">
                     <div class="card">
                         <h3>Listas</h3>
-                        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px">Um disco pode estar em várias listas. Marque as listas no editor de cada disco. Deletar uma lista não apaga nenhum disco. Clique no nome para ver os discos da lista.</div>
+                        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px">Um disco pode estar em várias listas. Marque as listas no editor de cada disco. Deletar uma lista não apaga nenhum disco. Clique no nome para ver os discos da lista. "Nos cards" escolhe quais listas aparecem como chip nos cards (no máximo 2 por disco, mais "+N"); o disco aberto sempre mostra todas.</div>
                         <div style="display:flex;gap:8px;margin-bottom:12px">
                             <input type="text" class="inp" id="listNewName" placeholder="Nova lista (ex: Favoritos)" style="flex:1" onkeydown="if(event.key==='Enter')listAdd()">
                             <button class="btn-primary" onclick="listAdd()">Criar</button>
                         </div>
                         <div class="tbl-scroll">
                             <table style="width:100%;font-size:0.8rem">
-                                <thead><tr><th>Nome</th><th style="text-align:right">Discos</th><th></th></tr></thead>
-                                <tbody id="listsAdminBody"><tr><td colspan="3" style="color:var(--text-muted)">Carregando…</td></tr></tbody>
+                                <thead><tr><th>Nome</th><th style="text-align:right">Discos</th><th title="Aparece como chip nos cards da Collection">Nos cards</th><th></th></tr></thead>
+                                <tbody id="listsAdminBody"><tr><td colspan="4" style="color:var(--text-muted)">Carregando…</td></tr></tbody>
                             </table>
                         </div>
                     </div>
@@ -2919,7 +2919,7 @@ function renderCollectionCards(items) {
                     ${_sgBadge(i, true)}
                 </div>
                 ${details?`<div class="coll-card-meta">${details}</div>`:''}
-                ${(i.lists||[]).length?`<div class="coll-card-lists">${i.lists.map(id => `<span class="lchip">${esc(_listName(id))}</span>`).join('')}</div>`:''}
+                ${_cardListChips(i)}
                 ${i.notes?`<div class="coll-card-notes" title="${_attr(i.notes)}">${esc(i.notes)}</div>`:''}
             </div>
         </div>`;
@@ -3854,6 +3854,16 @@ async function loadLists() {
     return _lists;
 }
 function _listName(id) { const l = _lists.find(x => String(x.list_id) === String(id)); return l ? l.name : `#${id}`; }
+// Card chips: only lists flagged "show on cards", alphabetical, at most 2 + "+N" (rest in its tooltip)
+const CARD_LIST_MAX = 2;
+function _cardListChips(i) {
+    const names = (i.lists || []).map(id => _lists.find(x => x.list_id === id))
+        .filter(l => l && l.show_on_cards !== false).map(l => l.name).sort((a, b) => a.localeCompare(b));
+    if (!names.length) return '';
+    const shown = names.slice(0, CARD_LIST_MAX), rest = names.slice(CARD_LIST_MAX);
+    return `<div class="coll-card-lists">${shown.map(n => `<span class="lchip">${esc(n)}</span>`).join('')}${
+        rest.length ? `<span class="lchip" title="${_attr(rest.join(', '))}">+${rest.length}</span>` : ''}</div>`;
+}
 // Re-render whatever shows list names/counts after a list changes
 function _listsChanged() {
     renderListsAdmin();
@@ -3863,13 +3873,15 @@ function _listsChanged() {
 function renderListsAdmin() {
     const body = document.getElementById('listsAdminBody');
     if (!body) return;
-    if (!_lists.length) { body.innerHTML = '<tr><td colspan="3" style="color:var(--text-muted)">Nenhuma lista ainda.</td></tr>'; return; }
+    if (!_lists.length) { body.innerHTML = '<tr><td colspan="4" style="color:var(--text-muted)">Nenhuma lista ainda.</td></tr>'; return; }
     const btn = 'class="btn btn-ghost" style="padding:2px 8px;font-size:0.7rem;border:1px solid var(--border)"';
     body.innerHTML = _lists.map(l => {
         const js = _attr(JSON.stringify(l.name));
         return `<tr>
             <td><a href="#" style="color:var(--text-primary);font-weight:500" onclick="event.preventDefault();openCollectionWithList(${l.list_id})">${esc(l.name)}</a></td>
             <td style="text-align:right;font-family:var(--font-mono)">${l.item_count}</td>
+            <td><button class="lchip-toggle${l.show_on_cards !== false ? ' on' : ''}" style="font-size:0.68rem;padding:2px 8px"
+                onclick="listSetCards(${l.list_id}, ${l.show_on_cards === false})">${l.show_on_cards !== false ? '✓ Sim' : 'Não'}</button></td>
             <td style="white-space:nowrap;text-align:right">
                 <button ${btn} onclick="listRename(${l.list_id}, ${js})">Renomear</button>
                 <button class="btn btn-ghost" style="padding:2px 8px;font-size:0.7rem;border:1px solid var(--border);color:var(--red,#f87171)" onclick="listDelete(${l.list_id}, ${js}, ${l.item_count})">Deletar</button>
@@ -3896,6 +3908,12 @@ async function listRename(id, old) {
         showToast(`"${old}" → "${name}"`);
     } catch (e) { showToast('Erro: ' + e.message, 6000); }
 }
+async function listSetCards(id, show) {
+    try {
+        await _scApi(`/api/lists/set-cards?list_id=${id}&show=${show}`);
+        await loadLists(); _listsChanged();
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
+}
 async function listDelete(id, name, n) {
     if (!confirm(`Deletar a lista "${name}"?\n${n} disco(s) saem da lista. Nenhum disco é apagado.`)) return;
     try {
@@ -3915,13 +3933,26 @@ function openCollectionWithList(id) {
 }
 
 // Editor: one toggle chip per list, plus "+ Nova lista"
+const EDIT_LISTS_SEARCH_FROM = 12;   // show the filter box from this many lists on
 function _renderEditLists() {
     const box = document.getElementById('editLists');
     if (!box) return;
-    box.innerHTML = _lists.map(l => {
+    // The filter input is created once and kept, so typing doesn't lose focus on re-render
+    let q = document.getElementById('editListsQ');
+    if (_lists.length >= EDIT_LISTS_SEARCH_FROM && !q) {
+        box.insertAdjacentHTML('beforebegin', '<input type="text" id="editListsQ" class="inp" placeholder="filtrar listas…" style="margin-bottom:6px" oninput="_renderEditLists()">');
+        q = document.getElementById('editListsQ');
+    }
+    const term = (q?.value || '').trim().toLowerCase();
+    // Ticked first, then alphabetical; the filter hides only unticked lists (ticked stay visible)
+    const sorted = [..._lists].sort((a, b) => (_detailLists.has(b.list_id) - _detailLists.has(a.list_id)) || a.name.localeCompare(b.name));
+    const visible = sorted.filter(l => _detailLists.has(l.list_id) || !term || l.name.toLowerCase().includes(term));
+    box.innerHTML = visible.map(l => {
         const on = _detailLists.has(l.list_id);
         return `<button type="button" class="lchip-toggle${on ? ' on' : ''}" onclick="_toggleEditList(${l.list_id})">${on ? '✓ ' : ''}${esc(l.name)}</button>`;
-    }).join('') + `<button type="button" class="lchip-toggle add" onclick="_newListFromEditor()">+ Nova lista</button>`;
+    }).join('') + (term && !visible.some(l => !_detailLists.has(l.list_id))
+        ? '<span style="font-size:0.72rem;color:var(--text-muted);align-self:center">nenhuma lista com esse nome</span>' : '')
+      + `<button type="button" class="lchip-toggle add" onclick="_newListFromEditor()">+ Nova lista</button>`;
 }
 function _toggleEditList(id) {
     if (_detailLists.has(id)) _detailLists.delete(id); else _detailLists.add(id);
