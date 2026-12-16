@@ -1063,7 +1063,7 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                                     <th data-sort="artist_name" style="cursor:pointer">Artist ⇅</th>
                                     <th data-sort="basic_title" style="cursor:pointer">Title ⇅</th>
                                     <th data-sort="original_year" style="cursor:pointer">Orig ⇅</th>
-                                    <th data-sort="basic_year" style="cursor:pointer">Rel ⇅</th>
+                                    <th data-sort="release_year" style="cursor:pointer">Rel ⇅</th>
                                     <th data-sort="country" style="cursor:pointer">Country ⇅</th>
                                     <th data-sort="catno" style="cursor:pointer">Cat# ⇅</th>
                                     <th data-sort="subgenre" style="cursor:pointer">Subgenre ⇅</th>
@@ -2622,6 +2622,23 @@ function _cfTypeCls(t){const i=_cfTypeOptions.indexOf(t);return i<0?'b-format':(
 // Native Discogs collection rating (1-5); null/0 = not rated, shown as such rather than as a low score
 function _myStars(r){if(!r)return'<span style="color:var(--text-muted);font-size:0.68rem;white-space:nowrap">sem avaliação</span>';return`<span title="${r}/5" style="color:var(--gold);font-size:0.72rem;letter-spacing:1px;white-space:nowrap">${'★'.repeat(r)}<span style="color:var(--text-muted)">${'☆'.repeat(5-r)}</span></span>`;}
 function _cfPsb(s,manual){if(!s)return'<span style="color:var(--text-muted)">—</span>';const m=_cfScoreMap[s]||{bg:'#333',fg:'#fff'};const out=manual?';outline:2px solid #f4a300':'';return`<span style="display:inline-flex;align-items:center;background:${m.bg};color:${m.fg};border-radius:4px;padding:1px 7px;font-size:0.62rem;font-family:var(--font-mono);font-weight:700${out}">${s}</span>`;}
+// Manual-override marker for a year/date (beats the Discogs value)
+function _manualMark(src, what) {
+    return src === 'manual' ? `<span title="${_attr(what)} manual (substitui o do Discogs)" style="color:var(--accent);font-size:0.8em"> ✎</span>` : '';
+}
+// Date override input: '' (use Discogs) or YYYY, YYYY-MM, YYYY-MM-DD — a real date, year 1900..next year.
+// Mirrors the API's _valid_date, so the editor never sends a value the pressing score can't read.
+function _dateError(v) {
+    v = (v || '').trim();
+    if (!v) return '';
+    const m = v.match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/);
+    if (!m) return 'Use AAAA, AAAA-MM ou AAAA-MM-DD';
+    const y = +m[1], mo = m[2] ? +m[2] : 1, d = m[3] ? +m[3] : 1, maxY = new Date().getFullYear() + 1;
+    if (y < 1900 || y > maxY) return `Ano entre 1900 e ${maxY}`;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return 'Data inexistente';
+    return '';
+}
 // Effective catalog number; a manual override (beats the Discogs value) gets a ✎ marker
 function _catnoHtml(i) {
     if (!i.catno) return '';
@@ -2744,7 +2761,7 @@ function getFilteredCFItems(items) {
         if(col==='rating'){const ra=a.master_id?rbm[a.master_id]:null;const rb=b.master_id?rbm[b.master_id]:null;va=ra?ra.rating:-1;vb=rb?rb.rating:-1;}
         else if(col==='my_rating'){va=a.my_rating||(m>0?99:-1);vb=b.my_rating||(m>0?99:-1);}
         else if(col==='pressing_score'){const so={AA:1,A:2,B:3,C:4,D:5,E:6};va=so[a.pressing_score]||7;vb=so[b.pressing_score]||7;}
-        else if(col==='original_year'||col==='basic_year'){va=(a[col]&&a[col]>0)?a[col]:99999;vb=(b[col]&&b[col]>0)?b[col]:99999;}
+        else if(col==='original_year'||col==='basic_year'||col==='release_year'){va=(a[col]&&a[col]>0)?a[col]:99999;vb=(b[col]&&b[col]>0)?b[col]:99999;}
         else{va=(a[col]||'').toLowerCase();vb=(b[col]||'').toLowerCase();}
         if(va<vb)return -1*m;if(va>vb)return 1*m;return 0;
     });
@@ -2840,7 +2857,7 @@ async function exportCollectionPdf(btn) {
         const body = [], noteLines = [];
         f.forEach(i => {
             body.push([
-                i.artist_name, i.basic_title, yr(i.original_year), yr(i.basic_year), i.country, i.catno, i.subgenre,
+                i.artist_name, i.basic_title, yr(i.original_year), yr(i.release_year), i.country, i.catno, i.subgenre,
                 i.folder_name, i.subcollection, i.edition, cond(i.media_condition), cond(i.sleeve_condition), i.obi,
                 i.curation_type, i.pressing_score, i.my_rating ? `${i.my_rating}/5` : '',
             ].map(_pdfText));
@@ -2899,7 +2916,7 @@ function renderCollectionCards(items) {
             ? `<img class="coll-card-thumb" src="${esc(i.thumb)}" alt="" loading="lazy">`
             : `<div class="coll-card-thumb"></div>`;
         // Original year + edition year (edition highlighted when it differs, as in the table)
-        const oy = i.original_year > 0 ? i.original_year : null, ey = i.basic_year > 0 ? i.basic_year : null;
+        const oy = i.original_year > 0 ? i.original_year : null, ey = i.release_year > 0 ? i.release_year : null;
         const yrHtml = oy && ey && oy !== ey ? `${oy} · <span class="ed">ed. ${ey}</span>` : String(oy || ey || '');
         // Details as one wrapping text line: folder (emphasised), subcollection, archive if not Original, country, media
         const details = [
@@ -2937,7 +2954,7 @@ function renderCFTable(items) {
     function tb(t){if(!t)return'—';return`<span class="badge ${_cfTypeCls(t)}">${esc(t)}</span>`;}
     function psb(s,m){return _cfPsb(s,m);}
     document.getElementById('cfBody').innerHTML = f.map(i => {
-        const oy=i.original_year&&i.original_year>0?i.original_year:'—', ry=i.basic_year&&i.basic_year>0?i.basic_year:'—';
+        const oy=i.original_year&&i.original_year>0?i.original_year:'—', ry=i.release_year&&i.release_year>0?i.release_year:'—';
         const ys=oy!=='—'&&ry!=='—'&&oy!==ry?'color:var(--cyan)':'';
         const re=i.master_id?rbm[i.master_id]:null;
         const rh=re?`<span style="font-family:var(--font-mono);color:var(--gold)">${Number(re.rating).toFixed(2)}</span>`:'<span style="color:var(--text-muted)">—</span>';
@@ -2945,7 +2962,7 @@ function renderCFTable(items) {
             <td><button class="btn btn-ghost" style="padding:2px 7px;font-size:0.7rem;border:1px solid var(--border)" onclick="event.stopPropagation();openCollectionItemEdit(${i.release_id})">✎</button></td>
             <td style="font-weight:500;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.artist_name||'—')}</td>
             <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.basic_title||'—')}</td>
-            <td style="font-family:var(--font-mono)">${oy}</td><td style="font-family:var(--font-mono);${ys}">${ry}</td>
+            <td style="font-family:var(--font-mono);white-space:nowrap">${oy}${_manualMark(i.original_date_source,'Ano original')}</td><td style="font-family:var(--font-mono);white-space:nowrap;${ys}">${ry}${_manualMark(i.release_date_source,'Data da edição')}</td>
             <td>${esc(i.country||'—')}</td>
             <td style="font-family:var(--font-mono);font-size:0.72rem;white-space:nowrap">${_catnoHtml(i)||'<span style="color:var(--text-muted)">—</span>'}</td>
             <td>${i.subgenre?_sgBadge(i):'<span style="color:var(--text-muted)">—</span>'}</td>
@@ -3339,8 +3356,8 @@ function openAlbumDetail(releaseId) {
                             <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:2px">${esc(d.artist_all||'')}</div>
                             <div style="font-size:1.05rem;font-weight:600;font-style:italic;line-height:1.3;margin-bottom:10px">${esc(d.basic_title||'')}</div>
                             <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.78rem;margin-bottom:10px">
-                                <span><span style="color:var(--text-muted)">Original:</span> <span style="font-family:var(--font-mono)">${oy}</span></span>
-                                <span><span style="color:var(--text-muted)">Release:</span> <span style="font-family:var(--font-mono);${ys}">${ry}</span></span>
+                                <span><span style="color:var(--text-muted)">Original:</span> <span style="font-family:var(--font-mono)">${esc(String(d.original_date || oy))}${_manualMark(d.original_date_source,'Data original')}</span></span>
+                                <span><span style="color:var(--text-muted)">Release:</span> <span style="font-family:var(--font-mono);${ys}">${esc(String(d.release_date || ry))}${_manualMark(d.release_date_source,'Data da edição')}</span></span>
                                 ${d.country ? `<span><span style="color:var(--text-muted)">Country:</span> ${esc(d.country)}</span>` : ''}
                                 ${d.label ? `<span><span style="color:var(--text-muted)">Label:</span> ${esc(d.label)}</span>` : ''}
                                 ${d.catno ? `<span><span style="color:var(--text-muted)">Cat#:</span> <span style="font-family:var(--font-mono)">${_catnoHtml(d)}</span></span>` : ''}
@@ -3401,6 +3418,24 @@ function openAlbumDetail(releaseId) {
                     <div class="edit-field">
                         <label>Release</label>
                         <select id="editPressing"><option value=""></option>${pressingOpts}</select>
+                    </div>
+                    <div class="edit-field">
+                        <label>Data da edição</label>
+                        <input type="text" id="editReleaseDate" inputmode="numeric" maxlength="10" value="${_attr(d.release_date_override||'')}"
+                               placeholder="${_attr(d.release_date_discogs||'(sem data no Discogs)')}" oninput="_checkDateInputs()">
+                        <div class="date-hint" style="font-size:0.7rem;color:var(--text-muted);margin-top:4px">${d.release_date_source==='manual'
+                            ? `Manual · Discogs: ${esc(d.release_date_discogs||'—')} · apague para voltar ao do Discogs`
+                            : 'Vazio = usa a data do Discogs. AAAA, AAAA-MM ou AAAA-MM-DD.'}</div>
+                        <div id="editReleaseDateErr" style="font-size:0.72rem;color:var(--red,#f87171);margin-top:2px"></div>
+                    </div>
+                    <div class="edit-field">
+                        <label>Data original${d.master_id ? ' <span style="font-weight:400;color:var(--text-muted);font-size:0.72rem">(vale para todos os pressings do álbum)</span>' : ''}</label>
+                        <input type="text" id="editOriginalDate" inputmode="numeric" maxlength="10" value="${_attr(d.original_date_override||'')}"
+                               placeholder="${_attr(d.original_year_discogs ? String(d.original_year_discogs) : '(sem ano no Discogs)')}" oninput="_checkDateInputs()">
+                        <div style="font-size:0.7rem;color:var(--text-muted);margin-top:4px">${d.original_date_source==='manual'
+                            ? `Manual · Discogs: ${esc(d.original_year_discogs ? String(d.original_year_discogs) : '—')} · apague para voltar ao do Discogs`
+                            : 'Vazio = usa o ano do master no Discogs.'}</div>
+                        <div id="editOriginalDateErr" style="font-size:0.72rem;color:var(--red,#f87171);margin-top:2px"></div>
                     </div>
                     <div class="edit-field">
                         <label>Catalog #</label>
@@ -3474,6 +3509,7 @@ function openAlbumDetail(releaseId) {
                 // Lists: toggle chips, saved with the rest on Save
                 _detailLists = new Set((d.lists || []).map(l => l.list_id));
                 _renderEditLists();
+                _checkDateInputs();   // flags Discogs data where the original year is after the edition
                 // "+ Nova subcollection…" registers a new list entry and selects it
                 const subSel = content.querySelector('#editSubCollection');
                 if (subSel) {
@@ -3498,8 +3534,26 @@ function openAlbumDetail(releaseId) {
         });
 }
 
+// Live check of the date inputs: format errors (block Save) + warning if original is after the edition
+function _checkDateInputs() {
+    const rIn = document.getElementById('editReleaseDate'), oIn = document.getElementById('editOriginalDate');
+    if (!rIn || !oIn || !_detailData) return true;
+    const rErr = _dateError(rIn.value), oErr = _dateError(oIn.value);
+    document.getElementById('editReleaseDateErr').textContent = rErr;
+    document.getElementById('editOriginalDateErr').textContent = oErr;
+    rIn.style.borderColor = rErr ? 'var(--red,#f87171)' : ''; oIn.style.borderColor = oErr ? 'var(--red,#f87171)' : '';
+    if (!rErr && !oErr) {
+        const ry = rIn.value.trim() ? +rIn.value.trim().slice(0, 4) : (_detailData.release_year_discogs || null);
+        const oy = oIn.value.trim() ? +oIn.value.trim().slice(0, 4) : (_detailData.original_year_discogs || null);
+        if (ry && oy && oy > ry) document.getElementById('editOriginalDateErr').innerHTML =
+            `<span style="color:var(--gold)">Atenção: original (${oy}) depois da edição (${ry}) — afeta o Pressing Score.</span>`;
+    }
+    return !rErr && !oErr;
+}
+
 async function saveAlbumEdit() {
     if (!_detailData) return;
+    if (!_checkDateInputs()) { showToast('Corrija a data antes de salvar', 5000); return; }
     const body = {
         release_id: _detailData.release_id,
         media: document.getElementById('editMedia')?.value || '',
@@ -3510,6 +3564,9 @@ async function saveAlbumEdit() {
         edition: document.getElementById('editArchive')?.value || '',
         notes: document.getElementById('editNotes')?.value || '',   // '' = clear (app-managed, not Discogs)
         catno: document.getElementById('editCatno')?.value || '',   // '' = no override, use the Discogs catno
+        // Date overrides ('' = use Discogs); original applies to the whole master
+        release_date: (document.getElementById('editReleaseDate')?.value || '').trim(),
+        original_date: (document.getElementById('editOriginalDate')?.value || '').trim(),
         subcollection: document.getElementById('editSubCollection')?.value || '',   // '' = clear (app-managed, not Discogs)
         pressing_score_override: document.getElementById('editScoreOverride')?.value || '',
     };
