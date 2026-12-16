@@ -1344,6 +1344,7 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                             <option value="">All</option>
                             <option value="unclassified">Unclassified Only</option>
                             <option value="classified">Classified Only</option>
+                            <option value="country_pending">País pendente</option>
                         </select>
                         <div class="section-dim-label">Genre</div>
                         <select class="sel" id="artFilterGenre" style="width:100%;margin-top:4px"><option value="">All Genres</option></select>
@@ -1448,14 +1449,18 @@ tr.row-selected td { background: var(--accent-glow) !important; color: var(--acc
                     <div class="tbl-card">
                         <div class="tbl-header">
                             <h3>Artist → Subgenre Classification</h3>
-                            <button class="btn btn-sync" onclick="autoPopulateSubgenres()">Auto-Populate from Benchmarks</button>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                                <button class="btn btn-sync" onclick="autoPopulateSubgenres()">Auto-Populate from Benchmarks</button>
+                                <button class="btn" id="mbJobBtn" onclick="startCountryJob()" title="Busca o país de formação de cada artista no MusicBrainz (~1 consulta/segundo; leva dezenas de minutos). Nunca sobrescreve valores manuais.">Buscar países (MusicBrainz)</button>
+                            </div>
                         </div>
+                        <div id="countryReport" style="padding:8px 14px;font-size:0.78rem;color:var(--text-secondary);border-bottom:1px solid var(--border)"></div>
                         <div class="tbl-scroll" style="max-height:calc(100vh - 160px)">
                             <table>
                                 <thead>
                                     <tr>
                                         <th>Artist</th><th>Albums</th><th>Current Subgenre</th>
-                                        <th>Genre</th><th>Subgenre</th><th>Action</th>
+                                        <th>Genre</th><th>Subgenre</th><th title="País de formação (ISO 3166-1, 2 letras)">País</th><th>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody id="artBody"></tbody>
@@ -4113,6 +4118,7 @@ async function loadArtists() {
             artistMap[aid].albums++;
         });
         artistsState.items = Object.values(artistMap).sort((a,b) => a.artist_name.localeCompare(b.artist_name));
+        await loadArtistCountries();
 
         // Populate genre filter
         const genreOpts = '<option value="">All Genres</option>' + Object.keys(GENRE_SUBGENRE).map(g => `<option value="${g}">${g}</option>`).join('');
@@ -4130,6 +4136,7 @@ function renderArtistsTable() {
     let items = artistsState.items;
     if (status === 'unclassified') items = items.filter(a => !a.subgenre);
     if (status === 'classified') items = items.filter(a => a.subgenre);
+    if (status === 'country_pending') items = items.filter(a => !a.country);
     if (genreFilter) {
         const subs = GENRE_SUBGENRE[genreFilter] || [];
         items = items.filter(a => subs.includes(a.subgenre));
@@ -4159,6 +4166,7 @@ function renderArtistsTable() {
                     ${currentGenre ? GENRE_SUBGENRE[currentGenre].map(s => `<option value="${s}" ${s===a.subgenre?'selected':''}>${s}</option>`).join('') : ''}
                 </select>
             </td>
+            <td style="white-space:nowrap">${_countryCell(a)}</td>
             <td style="text-align:center">
                 ${a.subgenre ? `<span style="color:var(--green);font-size:0.75rem">✓</span>` : ''}
             </td>
@@ -4166,6 +4174,88 @@ function renderArtistsTable() {
     }).join('');
 
     document.getElementById('artCount').textContent = `${items.length} artists`;
+}
+
+// ── Artist country of origin (MusicBrainz or manual; manual wins; blank = pending) ──
+async function loadArtistCountries() {
+    try {
+        const rows = await _scApi('/api/artist-country/list');
+        const byId = Object.fromEntries(rows.map(r => [r.artist_id, r]));
+        artistsState.items.forEach(a => {
+            const r = byId[a.artist_id] || {};
+            Object.assign(a, { country: r.country_code || '', country_source: r.source || 'pending',
+                               country_note: r.note || 'ainda não consultado', mbid: r.mbid || null, match_method: r.match_method || null });
+        });
+    } catch (e) { console.error('Artist countries:', e); }
+    renderCountryReport();
+}
+function _countryCell(a) {
+    const badge = !a.country
+        ? `<span class="badge b-pending" style="font-size:0.6rem" title="${_attr(a.country_note || 'pendente')}">pendente</span>`
+        : a.country_source === 'manual'
+            ? `<span class="badge b-manual" style="font-size:0.6rem" title="Definido manualmente (vence o MusicBrainz)">manual</span>`
+            : `<a class="badge b-format" style="font-size:0.6rem;text-decoration:none" target="_blank" rel="noopener"
+                  href="https://musicbrainz.org/artist/${_attr(a.mbid || '')}"
+                  title="${_attr(`MusicBrainz (${a.match_method === 'name-unique' ? 'nome único' : 'link do Discogs'})${a.country_note ? ' — ' + a.country_note : ''}`)}">MB</a>`;
+    return `<input type="text" class="inp" maxlength="2" value="${_attr(a.country || '')}" placeholder="—"
+                style="width:44px;padding:3px 6px;font-size:0.78rem;text-transform:uppercase;font-family:var(--font-mono)"
+                onchange="saveArtistCountry(${a.artist_id}, this)"> ${badge}`;
+}
+async function saveArtistCountry(artistId, input) {
+    const code = input.value.trim().toUpperCase();
+    if (code && !/^[A-Z]{2}$/.test(code)) { showToast('Use a sigla de 2 letras do país (ex.: GB, US, BR)', 5000); input.focus(); return; }
+    try {
+        await _scApi(`/api/artist-country/set?artist_id=${artistId}&country=${encodeURIComponent(code)}`);
+        await loadArtistCountries();
+        renderArtistsTable();
+        showToast(code ? `País ${code} salvo` : 'País apagado — artista volta para pendente');
+    } catch (e) { showToast('Erro: ' + e.message, 6000); input.focus(); }
+}
+
+// MusicBrainz job: start, poll progress, show the DB-backed report
+let _countryJobTimer = null;
+async function startCountryJob() {
+    if (!confirm('Buscar o país de formação dos artistas no MusicBrainz?\nRoda em segundo plano (~1 consulta/segundo, dezenas de minutos). Valores manuais não são alterados.')) return;
+    try {
+        const resp = await fetch(`${API}/api/artist-country/musicbrainz-start`, { method: 'POST', headers: API_KEY ? {'X-API-Key': API_KEY} : {} });
+        if (resp.status === 401) { logout(); return; }
+        const j = await resp.json();
+        showToast(j.status === 'already_running' ? 'A busca já está rodando' : 'Busca iniciada');
+        pollCountryJob();
+    } catch (e) { showToast('Erro: ' + e.message, 6000); }
+}
+async function pollCountryJob() {
+    clearTimeout(_countryJobTimer);
+    try {
+        const st = await _scApi('/api/artist-country/musicbrainz-status');
+        const btn = document.getElementById('mbJobBtn');
+        if (btn) btn.disabled = !!st.running;
+        if (st.running) {
+            const el = document.getElementById('countryReport');
+            if (el) el.innerHTML = `<b>MusicBrainz:</b> consultando ${st.done}/${st.total}${st.current ? ` — ${esc(st.current)}` : ''} · ${st.filled} preenchidos · ${st.pending} pendentes`;
+            _countryJobTimer = setTimeout(pollCountryJob, 4000);
+            return;
+        }
+        await loadArtistCountries(); renderArtistsTable();
+        if (st.error) showToast('Busca no MusicBrainz terminou com erro: ' + st.error, 8000);
+    } catch (e) { console.error('Country job:', e); }
+}
+async function renderCountryReport() {
+    const el = document.getElementById('countryReport');
+    if (!el) return;
+    try {
+        const r = await _scApi('/api/artist-country/report');
+        if (r.job && r.job.running) { pollCountryJob(); return; }
+        const withReason = r.pending_list.filter(x => x.note !== 'ainda não consultado');
+        const never = r.pending - withReason.length;
+        el.innerHTML = `<b>País de origem:</b> ${r.total} artistas · <span style="color:var(--cyan)">${r.musicbrainz} do MusicBrainz</span> · `
+            + `<span style="color:var(--accent)">${r.manual} manuais</span> · <span style="color:var(--gold)">${r.pending} pendentes</span>`
+            + (never ? ` (${never} ainda não consultados)` : '')
+            + (r.job && r.job.finished_at ? ` · última busca: ${new Date(r.job.finished_at).toLocaleString('pt-BR')}` : '')
+            + (withReason.length ? `<details style="margin-top:4px"><summary style="cursor:pointer">Pendentes com motivo (${withReason.length})</summary>
+                <div style="max-height:220px;overflow:auto;margin-top:4px">${withReason.map(x =>
+                    `<div><b>${esc(x.artist_name)}</b> — ${esc(x.note || '')}</div>`).join('')}</div></details>` : '');
+    } catch (e) { el.textContent = 'Relatório de países indisponível: ' + e.message; }
 }
 
 function updateArtistSubgenreOptions(genreSelect, artistId) {
